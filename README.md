@@ -14,6 +14,7 @@ Sanitized versions of working documentation for deploying OpenClaw on a VPS. All
 | [openclaw_overview_public_en.md](openclaw_overview_public_en.md) | **EN** — Platform overview: features, architecture, security, system requirements, installation, monitoring, billing model |
 | [развёртывание_решение_public.md](развёртывание_решение_public.md) | **RU** — План развёртывания: этапы (0–12), архитектурные решения, найденные проблемы и решения, отложенные задачи |
 | [deployment_plan_public_en.md](deployment_plan_public_en.md) | **EN** — Deployment plan: stages (0–12), architectural decisions, issues found and solutions, deferred tasks |
+| [incident_telegram_selfheal_2026-03-11.md](incident_telegram_selfheal_2026-03-11.md) | **EN** — Incident post-mortem: 3-hour Telegram channel freeze caused by misconfigured selfheal script; recovery procedure and final fix (WINDOW_MINUTES=20, THRESHOLD=3) |
 
 ---
 

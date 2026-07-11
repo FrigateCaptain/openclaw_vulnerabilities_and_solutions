@@ -1,455 +1,254 @@
 # OpenClaw — VPS Deployment Plan
 
-## Table of Contents
+## Table of contents
 
-- [Initial Requirements](#initial-requirements)
-- [API Access Solution](#api-access-solution)
-- [Architectural Solution](#architectural-solution)
-- [Deployment Stages](#deployment-stages)
-- [Important Findings](#important-findings)
-- [Deferred Tasks](#deferred-tasks)
+- [Initial requirements](#initial-requirements)
+- [API access decision](#api-access-decision)
+- [Architecture](#architecture)
+- [Deployment stages](#deployment-stages)
+- [Important findings](#important-findings)
+- [Deferred tasks](#deferred-tasks)
+- [Incidents (public post-mortems)](#incidents-public-post-mortems)
 
 ---
 
-## Initial Requirements
+## Initial requirements
 
-- **VPS**: 2 CPU 3.0 GHz, 4 GB RAM, 60 GB NVMe
+- **VPS**: 2 CPU 3.0 GHz, ≥4 GB RAM recommended (~3 GB with no swap and no sandbox memory limits → OOM risk), 60 GB NVMe
 - **OS**: Ubuntu 24.04 LTS
-- **AI providers**: OpenRouter (API aggregator — access to Claude, GPT, DeepSeek, Gemini, Llama and 300+ models via a single key)
-- **Access**: CLI (SSH), Web UI (browser), Telegram bot (mobile access)
-- **Remote access**: Tailscale (mesh VPN)
-- **Multi-agent**: 5–10 parallel agents (scenarios: project team / development team)
+- **AI providers**: OpenRouter (API aggregator — Claude, GPT, DeepSeek, Gemini, Llama and 300+ models via one key)
+- **Access**: CLI (SSH), Web UI (browser via SSH tunnel), Telegram bot (mobile)
+- **Remote access to gateway/Web UI**: SSH only (gateway binds to localhost; do not expose OpenClaw ports)
+- **Multi-agent**: configurable; on a small VPS with Chromium — only with sandbox memory limits
 - **Browser automation**: required from day one
-- **Users**: 1 now, 1–2 in the future
-- **Monitoring**: basic (security + minimal load tracking)
-- **Backup**: GPG encryption, daily
+- **Users**: 1 now, 1–2 later
+- **Monitoring**: security + load + LLM e2e + shell audit when runtime is enabled
+- **Backup**: GPG-encrypted, daily
 - **Priority**: maximum security
 
 ---
 
-## API Access Solution
+## API access decision
 
-### Choosing an AI API Provider
+### AI API provider
 
 **Provider**: OpenRouter (openrouter.ai)
 
-**Reasons for choosing**:
-- Direct access to Anthropic/OpenAI may be geo-restricted
-- Payment cards from sanctioned regions are not accepted directly
-- OpenRouter is an API aggregator with native OpenClaw integration
-- Access to 300+ models via a single API key
-- Automatic fallback when a provider goes down
-- No direct contract with the model provider — lower risk of geo-based ban
+**Why**:
+- Direct Anthropic/OpenAI access may be geo-restricted
+- Cards from sanctioned regions may be rejected by vendors
+- OpenRouter aggregates 300+ models with native OpenClaw integration
+- Automatic fallback across providers
+- No direct contract with a single model vendor
 
-**Starting point**: free models with tool calling support (required for OpenClaw)
+**Start**: free models that support tool calling (required by OpenClaw)
 
 **Risks**:
-- OpenRouter account ban: **low** (no geo-restrictions in ToS)
-- Individual model refusals due to geolocation: **medium** (ToS section 5.7 — country is forwarded to providers)
-- Future sanction escalation: **unknown**
+- OpenRouter account ban: **low**
+- Per-model geo denial: **medium**
+- Future sanction tightening: **unknown**
 
-**Mitigation**:
-- If one model refuses — switch to another
-- OpenRouter is an aggregator, not dependent on a single provider
-
-**OpenClaw configuration**:
+**Mitigation**: switch models; outbound HTTP proxy for LLM (Stage 12) when the datacenter IP is blocked
 
 ```bash
 openclaw onboard --auth-choice apiKey --token-provider openrouter --token "$OPENROUTER_API_KEY" --install-daemon
 ```
 
-**Recommended models**:
-- **For orchestration**: Claude Sonnet 4.5
-- **For routine tasks**: DeepSeek R1 (free)
-- **For code/analysis**: GPT-4o — best price/quality balance
-- **For drafts**: Gemini 2.0 Flash (free)
+**Suggested models**: Claude Sonnet 4.5 (orchestration), DeepSeek R1 free (routine), GPT-4o (code), Gemini 2.0 Flash free (drafts)
 
 ---
 
-## Architectural Solution
+## Architecture
 
 ```
-┌──────────────────────────────────────────────────────────────┐
-│                       Public Internet                        │
-│  ┌────────────────┐          ┌──────────────────────────┐    │
-│  │ Telegram Bot   │          │ OpenRouter API aggregator │   │
-│  │ API            │          │                          │   │
-│  └────────────────┘          └──────────────────────────┘    │
-└──────────┬──────────────────────────────┬───────────────────┘
-           │                              │
-           │                              │ HTTPS
-           │                              │
-┌──────────┼──────────────────────────────┼───────────────────┐
-│          │     Tailscale Mesh VPN       │                   │
-│  ┌───────▼──────┐              ┌────────▼─────────┐         │
-│  │ Phone         │              │ Laptop / PC      │         │
-│  │ (Telegram app)│              │                  │         │
-│  └───────────────┘              └──────────────────┘         │
-└──────────────────────────────────────────────────────────────┘
-           │                              │
-           │                              │ Tailscale VPN
-           │                              │
-┌──────────┼──────────────────────────────┼───────────────────┐
-│          │           VPS               │                   │
-│          │                              │                   │
-│  ┌───────▼────────────────────────┬─────▼──────────┐        │
-│  │ UFW Firewall                   │                │        │
-│  │ ├─ SSH :22 (key-only)          │ Tailscale      │        │
-│  │ └─ Tailscale daemon            │ daemon         │        │
-│  └────────────────────────────────┴────────────────┘        │
-│                       │                                      │
-│  ┌────────────────────▼───────────────────────────┐         │
-│  │          OpenClaw Stack                        │         │
-│  │  ┌─────────────────────────────────────────┐   │         │
-│  │  │ Gateway :18789 (localhost/tailscale)    │   │         │
-│  │  └──┬──────────────────────────────────┬───┘   │         │
-│  │     │                                  │       │         │
-│  │  ┌──▼────────┐  ┌────────────┐  ┌─────▼─────┐ │         │
-│  │  │ Web UI    │  │ Telegram   │  │ Headless  │ │         │
-│  │  │ :18790    │  │ Bot channel│  │ Chromium  │ │         │
-│  │  └───────────┘  └────────────┘  │ :18791    │ │         │
-│  │                                  └───────────┘ │         │
-│  │  ┌──────────────────────────────────────────┐ │         │
-│  │  │ Docker Sandbox (mode=all)                │ │         │
-│  │  └──────────────────────────────────────────┘ │         │
-│  └────────────────────────────────────────────────┘         │
-│                                                              │
-│  ┌────────────────────────────────────────────────┐         │
-│  │          Security Layer                        │         │
-│  │  - fail2ban (SSH brute-force protection)       │         │
-│  │  - UFW deny-all-incoming                       │         │
-│  │  - Auth Token (rotation 30d)                   │         │
-│  │  - .env chmod 600 (API keys)                   │         │
-│  │  - API key spending limit ($15-20/mo)          │         │
-│  │  - API key rotation (30d)                      │         │
-│  │  - npm version pinning (no @latest)            │         │
-│  └────────────────────────────────────────────────┘         │
-│                                                              │
-│  ┌────────────────────────────────────────────────┐         │
-│  │          Monitoring                            │         │
-│  │  - Cron script (5min) → Telegram Bot alerts    │         │
-│  │  - logrotate, docker prune                     │         │
-│  └────────────────────────────────────────────────┘         │
-└──────────────────────────────────────────────────────────────┘
+Public Internet
+  Telegram Bot API  ←── outbound HTTPS ──  VPS OpenClaw
+  OpenRouter API    ←── HTTPS (via local HTTP proxy if needed)
+
+VPS
+  UFW: SSH :22 key-only (only inbound service)
+  OpenClaw Gateway :18789 on 127.0.0.1 only
+  Web UI :18790 localhost
+  Telegram channel (+ optional channels.telegram.proxy)
+  Headless Chromium in Docker sandbox WITH memory limits
+  Local HTTP proxy (e.g. Privoxy :8118) → SOCKS upstream (WARP / SSH-SOCKS / …)
+
+Admin laptop ── ssh -L … ──→ localhost Web UI / CLI
 ```
 
-### Key Architectural Decisions
+### Key decisions
 
-1. **OpenClaw does NOT expose itself to the public internet**: gateway and Web UI listen only on localhost and Tailscale IP. No open ports except SSH.
+1. **OpenClaw is not a public service**: bind gateway/Web UI to `127.0.0.1`. Only SSH is open. Use an SSH tunnel for admin UI/CLI.
+2. **Telegram** is the mobile channel (outbound long polling). No inbound ports for Telegram.
+3. **Two outbound proxy paths** (commonly confused):
+   - LLM / OpenRouter: gateway `HTTPS_PROXY`
+   - Telegram **media** download: `channels.telegram.proxy`  
+   See [incident_telegram_media_proxy_2026-03-14.md](incident_telegram_media_proxy_2026-03-14.md).
+4. **Docker sandbox `mode=all`** isolates privileges/FS. It does **not** replace cgroup memory limits — Chromium can still OOM the host. See [incident_sandbox_oom_2026-04-10.md](incident_sandbox_oom_2026-04-10.md).
+5. **OpenRouter** as the single model entry point.
+6. **`group:runtime` (exec/bash)** denied by default. Conditional unlock only with working sandbox + `tools.sandbox.tools.allow` + AGENTS.md safety rules + hourly command audit.
 
-2. **Telegram** — primary mobile access channel. The bot connects to the Telegram Bot API outbound (OpenClaw initiates via long polling); no inbound connections required.
+### Capacity
 
-3. **Tailscale** — primary channel for CLI and Web UI. End-to-end WireGuard encryption, zero trust.
+**2 CPU / 4 GB** is a reasonable start for **one** agent without heavy parallel Chromium.
 
-4. **Docker sandbox mode "all"** — all agent operations run inside containers, isolated from the host system.
-
-5. **OpenRouter** — single access point for AI models. Gateway makes HTTPS requests to OpenRouter API; OpenRouter routes to specific providers.
-
-### Resource Assessment
-
-**2 CPU, 4 GB** is sufficient to start:
-- 1–3 simultaneous agents
-- Basic browser automation
-- Cloud LLMs (OpenRouter)
-
-**Signals to scale up** (4 CPU, 4–6 GB):
-- RAM > 85% consistently (5+ minutes)
-- CPU load average > 80% (1 min avg)
-- 5–10 parallel agents with browser automation
+Scale up or tighten limits when: RAM > 85% sustained, load > 80%, two+ browser-enabled agents without Docker memory limits, or OOM killer hits `chrome` / `openclaw-gateway`.
 
 ---
 
-## Deployment Stages
+## Deployment stages
 
-### Stage 0. Preparation (before VPS)
+### Stage 0. Prep (before VPS work)
 
-**What to do:**
-- Order VPS with Ubuntu 24.04 LTS
-- Create a Tailscale account (free Personal plan)
-- Create a Telegram bot via @BotFather, obtain bot token
-- Configure DNS: A record for domain → VPS IP
-- Register on openrouter.ai, obtain API key
+- Order VPS (Ubuntu 24.04, prefer ≥4 GB RAM)
+- Create Telegram bot via @BotFather
+- Optional DNS A record for the VPS host
+- Create OpenRouter API key
 
-**Result:** VPS accessible via SSH, domain resolves, Tailscale and Telegram bot ready, OpenRouter API key obtained.
+### Stage 1. Harden VPS
 
-### Stage 1. VPS Hardening (OS security)
-
-**What to do:**
-1. Update system: `apt update && apt upgrade -y`
-2. Create a dedicated non-root user
-3. Configure SSH:
-   - Key-based authentication only (disable password login)
-   - Disable root login
-   - Change SSH port (optional, reduces log noise)
-4. Install and configure UFW:
-   - `default deny incoming`, `default allow outgoing`
-   - Allow SSH only
-5. Install fail2ban (SSH brute-force protection)
-6. Enable automatic security updates: `unattended-upgrades`
-7. Configure logrotate for system logs
-
-**Result:** VPS accepts only SSH with key auth. Everything else is closed.
+Update OS; non-root user; SSH keys only / no root login; UFW allow SSH only; fail2ban; unattended-upgrades; logrotate.
 
 ### Stage 2. Docker
 
-**What to do:**
-1. Install Docker Engine (from official Docker repository, not `docker.io` from Ubuntu)
-2. Add the working user to the `docker` group
-3. Configure Docker daemon:
-   - Disable userland-proxy
-   - Limit container log size (max-size, max-file)
-   - Do not bind container ports to `0.0.0.0`
-
-**Result:** Docker ready, securely configured.
+Install Docker Engine from Docker’s repo; add user to `docker`; harden daemon logging; do not publish container ports on `0.0.0.0`; plan sandbox memory limits.
 
 ### Stage 3. Node.js
 
-**What to do:**
-1. Install Node.js 22 LTS via NodeSource
-2. Verify version: `node -v`, `npm -v`
+Install Node.js 22 LTS; verify `node` / `npm`.
 
-**Result:** Runtime ready.
+### Stage 4. Remote access to Web UI / CLI (SSH tunnel)
 
-### Stage 4. Tailscale
+```bash
+ssh -L 18789:127.0.0.1:18789 -L 18790:127.0.0.1:18790 <user>@<vps-host>
+```
 
-**What to do:**
-1. Install Tailscale on VPS
-2. Authorize VPS in the Tailscale network
-3. Get the Tailscale IP of the VPS
-4. Enable MagicDNS (optional)
-5. Configure ACL in Tailscale admin console:
-   - Allow access to ports 18789, 18790 from your devices only
-6. Install Tailscale on laptop/phone, authorize
-7. Test connectivity: ping VPS by Tailscale IP
+Open `http://127.0.0.1:18790` locally. Do not open 18789/18790 in UFW. Do not bind gateway to `0.0.0.0`.
 
-**Result:** Private network between your devices and VPS. OpenClaw will be accessible only within it.
+### Stage 5. Install OpenClaw
 
-### Stage 5. Installing OpenClaw
+Pin version (`npm install -g openclaw@<VERSION>`). Onboard with OpenRouter; skip messengers for now; verify systemd user unit; CLI smoke test.
 
-**What to do:**
+### Stage 6. Secure OpenClaw config
 
-1. `npm install -g openclaw@<VERSION>` (pinned version — not `@latest`)
-2. Run onboarding with OpenRouter:
-   ```bash
-   openclaw onboard --auth-choice apiKey --token-provider openrouter --token "$OPENROUTER_API_KEY" --install-daemon
-   ```
-   - Skip messenger setup (Telegram will be connected later)
-3. Verify that the systemd user unit is created and gateway starts
-4. Test: send a request via CLI to a free model
+1. `host: "127.0.0.1"`
+2. Auth token (`openssl rand -hex 32`)
+3. API key in `~/.openclaw/.env` (`chmod 600`); `${OPENROUTER_API_KEY}` in config where supported; real key in `auth-profiles.json`; never leave keys in `.bak` files
+4. Restrictive permissions on `~/.openclaw/`
+5. Sandbox `mode=all` **with memory limits**
+6. Deny-by-default tool policy
+7. **`group:runtime`**: deny by default; conditional unlock requires **both** clearing deny **and** adding `group:runtime` to `tools.sandbox.tools.allow`, plus AGENTS.md Bash Safety and hourly command audit
+8. Browser headless on localhost
+9–12. Spending limit, key/token rotation, supply-chain pinning
 
-**Result:** OpenClaw installed, daemon running, connected to OpenRouter.
+### Stage 7. Telegram chat bot
 
-### Stage 6. Secure OpenClaw Configuration
+Separate bot from alerts bot; `allowFrom` / pairing; if media fails with `MediaFetchError` while text still works — set `channels.telegram.proxy` (Stage 12). Test text **and** voice.
 
-**What to do:**
+### Stage 8. Browser automation
 
-1. **Bind to Tailscale IP**: in `~/.openclaw/openclaw.json` set `host: "<TAILSCALE_IP>"` (not `0.0.0.0`, not public IP)
-2. **Auth token**: generate with `openssl rand -hex 32`, set in config
-3. **OpenRouter API key**:
-   - Create `~/.openclaw/.env` with: `OPENROUTER_API_KEY=sk-or-v1-...`
-   - `chmod 600 ~/.openclaw/.env`
-   - In `openclaw.json` `env` section — use reference `${OPENROUTER_API_KEY}` (supported)
-   - In `auth-profiles.json` — **actual key** (variable substitution NOT supported)
-   - Key goes in `credentials.openrouter`, NOT in `skills.entries`
-   - **Do not store key in `.bak` files** — delete config backups that contain keys
-4. **File permissions**:
-   - `chmod 700 ~/.openclaw/`
-   - `chmod 700 ~/.openclaw/agents/main/agent/`
-   - `chmod 600 ~/.openclaw/openclaw.json`
-   - `chmod 600 ~/.openclaw/.env`
-   - `chmod 600 ~/.openclaw/agents/main/agent/auth-profiles.json`
-5. **Docker sandbox mode "all"**: all operations run inside containers
-6. **Access policy**: `denyByDefault: true`, whitelist specific tools
-7. **Deny `group:runtime`** (exec, bash) by default
-8. **Browser config**: `headless: true`, port bound to localhost
-9. **Spending limit on OpenRouter API key**:
-   - In key settings on openrouter.ai → set Credit limit
-   - Caps financial losses in case of key leak
-10. **OpenRouter API key rotation** (every 30 days or when leak suspected):
-    1. Create new key with the same spending limit
-    2. Update `~/.openclaw/.env`
-    3. Update `~/.openclaw/agents/main/agent/auth-profiles.json`
-    4. `systemctl --user restart openclaw-gateway`
-    5. Verify agent works
-    6. Delete old key
-11. **Gateway auth token rotation** (every 30 days):
-    1. `openssl rand -hex 32` — generate new token
-    2. Update in gateway config
-    3. `systemctl --user restart openclaw-gateway`
-12. **Supply chain attack protection**:
-    - Pin OpenClaw version at install and update time (no `@latest`)
-    - `npm audit --global` before each update
-    - VPS snapshot before updates
-    - Docker images: pin tags (not `latest`), scan with `docker scout cves`
-    - Subscribe to OpenClaw GitHub releases — update only after reviewing changelog
-
-**Result:** OpenClaw isolated, protected with auth token, key stored in .env, sandbox enabled. API key has spending limit, key and token rotation configured, supply chain under control.
-
-### Stage 7. Telegram Bot (chat with agent)
-
-**What to do:**
-1. Create a **separate** Telegram bot via @BotFather (NOT the one used for alerts)
-2. Configure Telegram channel in OpenClaw: set `botToken` in `channels.telegram`
-3. Set `allowFrom` — your Telegram ID only (format: `tg:NUMBER`)
-4. Set `dmPolicy: "pairing"` — bot responds only in direct messages
-5. Test: send a message to the bot → receive a response from the agent
-
-**Two Telegram bots:**
-- **Alert bot** — one-way notifications from cron scripts. Works independently of OpenClaw (curl from bash)
-- **Chat bot** — two-way chat with the AI agent via OpenClaw channel. Depends on the running gateway
-
-The separation ensures: if OpenClaw goes down, alerts keep arriving.
-
-**Result:** Mobile access to OpenClaw via Telegram.
-
-### Stage 8. Browser Automation
-
-**What to do:**
-
-1. Install Chromium via Playwright (`npx playwright install chromium`) in user space
-2. Install system dependencies (`sudo apt install` — libatk, libcups, libgbm, libcairo, libpango, libasound, etc.)
-3. Configure in `openclaw.json`:
-   ```json
-   {
-     "browser": {
-       "executablePath": "<PATH_TO_PLAYWRIGHT_CHROMIUM>",
-       "headless": true,
-       "noSandbox": true,
-       "defaultProfile": "openclaw"
-     }
-   }
-   ```
-4. Test: `openclaw browser open https://example.com` + `openclaw browser screenshot`
-
-⚠️ **Important**: `noSandbox: true` is required for headless VPS without a graphical environment.
-
-**Result:** Browser automation working.
+Playwright Chromium + system deps; `noSandbox: true` on headless VPS; enforce sandbox memory limits.
 
 ### Stage 9. Multi-agent
 
-**What to do:**
-
-1. Switch to a paid model with tool calling support
-2. Configure subagent model (`agents.defaults.subagents.model`)
-3. Configure fallback models
-4. Tool profile: `coding`, `tools.deny: ["group:runtime"]`
-5. Remove `sessions_send` from deny list (required for multi-agent)
-6. Test: spawn subagents in parallel
-
-**Result:** Multi-agent operation configured.
+Tool-calling paid model; subagent model; fallbacks; `sessions_send` allowed; before a second agent on the same host — recalculate RAM and set limits/swap/upgrade.
 
 ### Stage 10. Monitoring
 
-**What to do:**
-
-1. Create monitoring script (checks: RAM, CPU, swap, disk, gateway, Docker, sandbox, permissions, ports, key leak)
-2. Configure logrotate for monitoring logs
-3. Schedule `docker system prune` (weekly)
-4. Alerts via Telegram Bot API on WARN/CRITICAL
-5. Cron `*/5 * * * *` for monitoring
-6. Monthly cron reminder for key rotation
-
-**Result:** Monitoring with active alerting.
+- Every 5 min: resources, gateway, Docker, permissions, ports, key leak → Telegram
+- Telegram selfheal calibrated to idle `stale-socket` rate (v2026.3.2: `WINDOW_MINUTES=20`, `THRESHOLD=3`) — see selfheal incident
+- LLM e2e check (e.g. every 30 min)
+- Hourly shell-command audit if `group:runtime` is unlocked
+- logrotate; weekly `docker system prune`; monthly key-rotation reminder
+- **Post-reboot checklist**: who owns the local SOCKS port; Privoxy `forward-socks5t` target; `channels.telegram.proxy` and gateway `HTTPS_PROXY`; `openclaw channels status` + text/media test
 
 ### Stage 11. Backup
 
-**What to do:**
+GPG encrypt daily `~/.openclaw/` (+ package list / docker images); pull backups off-box; snapshot before upgrades; keep the private GPG key **off** the VPS.
 
-1. GPG key pair (RSA 4096): private key stored locally, public key on VPS
-2. Backup script: `tar` → `gpg --encrypt` → `~/backups/`, 7-day rotation, Telegram notification
-3. Backup: `~/.openclaw/` (config, keys, agents, workspace) + `dpkg --get-selections` + `docker images`
-4. Daily cron
-5. Pull script to download backups to local machine via scp
-6. VPS snapshots before each OpenClaw update
+### Stage 12. Outbound proxies (LLM and Telegram media)
 
-**Result:** Daily automated encrypted backup.
+#### A. LLM / OpenRouter
 
-### Stage 12. Proxy for Model Unblocking
+SOCKS upstream on localhost → HTTP wrapper (Privoxy). Node undici does not support `socks5h://` in `HTTPS_PROXY`. Set `HTTPS_PROXY`/`HTTP_PROXY` on the gateway unit. Point Privoxy at a **live** SOCKS port.
 
-**Goal:** configure an outbound proxy for the OpenClaw gateway so that requests to OpenRouter originate from a non-blocked IP. Unblocks Anthropic and OpenAI models when geo-restrictions apply.
+#### B. Telegram media
 
-**What to do:**
-
-1. Cloudflare WARP (SOCKS5 `127.0.0.1:40000`) — free, quick to set up
-2. Privoxy (HTTP proxy `127.0.0.1:8118`) — wrapper over WARP SOCKS5, because Node.js undici does not support `socks5h://` in `HTTPS_PROXY`
-3. Proxy chain: OpenClaw → Privoxy (HTTP) → WARP (SOCKS5) → internet
-4. `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` in systemd unit `openclaw-gateway.service`:
-   ```ini
-   Environment=HTTPS_PROXY=http://127.0.0.1:8118
-   Environment=HTTP_PROXY=http://127.0.0.1:8118
-   Environment=NO_PROXY=localhost,127.0.0.1,::1
-   ```
-5. Privoxy config: `forward-socks5t / 127.0.0.1:40000 .`
-6. Switch models, run tests
-
-⚠️ **Important**: OpenClaw (Node.js undici) does not support `socks5h://` in `HTTPS_PROXY` environment variables. Connecting directly via SOCKS5 causes a gateway crash (`Invalid URL protocol`). An intermediate HTTP proxy (Privoxy) is required.
-
-**Fallback strategy**: if WARP becomes unstable — Google and open-source models in fallbacks work without a proxy. Long-term — SSH SOCKS5 tunnel through a VPS in another region.
-
-**Result:** Access to all paid models via OpenRouter.
-
----
-
-## Stage Order
-
-```
-Stage 0   Preparation
-Stage 1   VPS Hardening
-Stage 2   Docker
-Stage 3   Node.js
-Stage 4   Tailscale
-Stage 5   Install OpenClaw
-Stage 6   Secure Configuration
-    ↓
-Stage 10  Monitoring + Alerts
-    ↓
-Stage 11  Backup
-    ↓
-Stage 7   Telegram Bot (chat with agent)
-    ↓
-Stage 8   Browser Automation
-    ↓
-Stage 9   Multi-agent
-    ↓
-Stage 12  Proxy for models (if needed)
+```json
+{
+  "channels": {
+    "telegram": {
+      "proxy": "http://127.0.0.1:8118"
+    }
+  }
+}
 ```
 
-**Rationale for order**: security and observability first (monitoring, backup), then functional features (Telegram, browser, multi-agent). Without monitoring, attacks go undetected; without backup, recovery is impossible.
+See [incident_telegram_media_proxy_2026-03-14.md](incident_telegram_media_proxy_2026-03-14.md).
+
+#### C. Port conflicts after reboot
+
+A local VPN/proxy service may steal the SOCKS port; Privoxy keeps forwarding to a dead upstream → gateway “up”, Telegram “down”. See [incident_sandbox_oom_2026-04-10.md](incident_sandbox_oom_2026-04-10.md).
 
 ---
 
-## Important Findings
+## Suggested order
 
-### Tool Calling Requirement
+```
+0 → 1 → 2 → 3 → 4 → 5 → 6 → 10 → 11 → 7 → 8 → 9 → 12 (if needed)
+```
 
-**OpenClaw requires models to support tool/function calling.** Models without this capability silently fail — the agent exits without output and without any error in the TUI.
-
-Before switching models, verify tool support via a curl test with the `"tools"` parameter.
-
-### Provider Geo-blocking via OpenRouter
-
-When hosting VPS in regions with sanction restrictions:
-- Anthropic and OpenAI may return 403 through OpenRouter
-- Google (Gemini) and open-source models work without restrictions
-- A proxy with an IP from an unrestricted region fully removes the block
-- The block is tied to the IP of the incoming request, not to the OpenRouter account
-
-### Side Effect of `openclaw config set`
-
-On every call to `openclaw config set`:
-- The `${OPENROUTER_API_KEY}` variable in the `env` section is replaced with the actual key value
-- File permissions on `openclaw.json` are reset from `600` to `664`
-
-Solution: use `jq` to modify the config instead of `openclaw config set`, then restore with `chmod 600`.
+Security and observability before features.
 
 ---
 
-## Deferred Tasks
+## Important findings
 
-1. **MCP integrations research** — exploring available integrations via Model Context Protocol
-2. **Ollama on a separate server** — local models for privacy and zero API costs (8+ GB RAM required)
-3. **Extended monitoring** (Uptime Kuma, etc.) — dashboards, graphs, history
-4. **Multi-user access** — `allowedUsers`, separate auth tokens, roles
-5. **SSL certificate and nginx** — if a public Web UI is needed in the future
-6. **User separation** — run gateway under a dedicated system user, API key isolated from SSH user
-7. **Wrapper around `openclaw config set`** — automatic restoration of key reference and file permissions
+### Tool calling required
+
+Models without tool/function calling fail silently in OpenClaw.
+
+### OpenRouter geo blocks
+
+Anthropic/OpenAI may return 403 by datacenter IP; Gemini/open-source often work; proxy with a clean egress IP removes the block.
+
+### `openclaw config set` side effect
+
+Inlines `${OPENROUTER_API_KEY}` and resets `openclaw.json` mode to `664`. Prefer `jq` + `chmod 600`.
+
+### Two config places for `group:runtime`
+
+Empty `tools.deny` is not enough — also add `group:runtime` to `tools.sandbox.tools.allow`.
+
+### `write` + `encoding: "base64"`
+
+Observed behavior: stores base64 as text; does not decode to binary. Decode via runtime `base64 -d` if allowed.
+
+### Telegram selfheal
+
+Idle `stale-socket` ~every 35 minutes on v2026.3.2 is normal. Wide windows + low THRESHOLD cause false restart+flush loops.
+
+---
+
+## Deferred tasks
+
+1. MCP integrations research
+2. Ollama on a separate host (8+ GB RAM)
+3. Richer monitoring (e.g. Uptime Kuma)
+4. Multi-user access
+5. Public Web UI via SSL/nginx (not recommended by default)
+6. Split daemon user vs SSH user
+7. Wrapper around `openclaw config set`
+8. Hard Docker memory limits for sandbox if not built-in
+9. Swap or RAM upgrade for 2+ Chromium agents
+10. Upgrade past stale-socket-during-LLM issue after a stable release (track PR #43252)
+
+---
+
+## Incidents (public post-mortems)
+
+| Date | File | Summary |
+|------|------|---------|
+| 2026-03-11 | [incident_telegram_selfheal_2026-03-11.md](incident_telegram_selfheal_2026-03-11.md) | Misconfigured selfheal → 3h Telegram downtime |
+| 2026-03-14 | [incident_telegram_media_proxy_2026-03-14.md](incident_telegram_media_proxy_2026-03-14.md) | MediaFetchError; need `channels.telegram.proxy` |
+| 2026-04-10 | [incident_sandbox_oom_2026-04-10.md](incident_sandbox_oom_2026-04-10.md) | Chromium sandbox OOM; SSH dead; proxy check after reboot |

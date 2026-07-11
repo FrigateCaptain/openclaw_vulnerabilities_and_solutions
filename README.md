@@ -1,8 +1,63 @@
-# OpenClaw — публичная документация / Public Documentation
+# OpenClaw — vulnerabilities, hardening, and VPS deployment
 
-Санитизированные версии рабочей документации по развёртыванию OpenClaw на VPS. Из файлов удалена приватная информация (домены, IP-адреса, токены, имена ботов, данные хостинга), сохранены архитектурные решения, требования безопасности и план развёртывания.
+Санитизированная публичная документация по безопасному развёртыванию OpenClaw на VPS: архитектура доступа, известные уязвимости и практические инциденты с решениями.
 
-Sanitized versions of working documentation for deploying OpenClaw on a VPS. All private information has been removed (domains, IP addresses, tokens, bot names, hosting details); architectural decisions, security requirements, and the deployment plan are preserved.
+Public, sanitized documentation from real OpenClaw operations: how to deploy the platform on a VPS without exposing the gateway, what CVE/issues matter in practice, and what failed in production (with fixes).
+
+**Текущая версия / Current version:** [v1.1](CHANGELOG.md#v11--2026-07-11) · [Changelog](CHANGELOG.md) · [GitHub Releases](https://github.com/FrigateCaptain/openclaw_vulnerabilities_and_solutions/releases)
+
+---
+
+## Что это / What this repository is
+
+| | RU | EN |
+|---|---|---|
+| **Для кого / Audience** | Операторы self-hosted OpenClaw | Operators self-hosting OpenClaw |
+| **Цель / Goal** | Не повторять типичные ошибки безопасности и даунтайма из реальной эксплуатации | Avoid common security mistakes and downtime modes found in real use |
+| **Содержание / Contents** | Обзор, пошаговый план развёртывания (RU+EN), разборы инцидентов | Overview, step-by-step deployment plan (RU+EN), incident post-mortems |
+| **Не входит / Not included** | Домены, IP, токены ботов, цены, личные пути | Private hostnames, IPs, bot tokens, prices, personal paths |
+
+Это **документация**, не форк OpenClaw и не установщик. В инцидентах обычно фигурирует **OpenClaw v2026.3.x**.
+
+This is **documentation**, not an OpenClaw fork or installer. Platform version referenced in incidents is typically **OpenClaw v2026.3.x**.
+
+---
+
+## Зачем файлы инцидентов / Why the incident files
+
+Обзор и план развёртывания говорят, *как настраивать*. Инциденты показывают, *что ломалось в реальной эксплуатации* и какие калибровки/конфиги это исправили — чтобы читатель не повторял те же ошибки.
+
+The overview and deployment plan say *how to configure*. Incidents show *what broke in real operations* and which calibrations/config fixes resolved it — so readers do not repeat the same failures.
+
+В репозитории они нужны как практические post-mortem рядом с рекомендациями, а не как отдельный «журнал новостей».
+
+They belong in the repo as practical post-mortems next to the recommendations, not as a separate news feed.
+
+---
+
+## Порядок чтения / Recommended reading order
+
+**RU**
+1. [openclaw_обзор_public.md](openclaw_обзор_public.md) — возможности, риски, безопасность (CVE / Issue #9627)
+2. [развёртывание_решение_public.md](развёртывание_решение_public.md) — этапы 0–12 и архитектурные решения
+3. Файлы `incident_*.md` — конкретные сбои и калибровки (см. зачем выше)
+
+**EN**
+1. [openclaw_overview_public_en.md](openclaw_overview_public_en.md) — features, risks, security status
+2. [deployment_plan_public_en.md](deployment_plan_public_en.md) — stages 0–12 and architecture
+3. `incident_*.md` files — failures and fixes (see why above)
+
+---
+
+## Архитектура (актуально) / Architecture (current recommendation)
+
+- Gateway и Web UI только на **`127.0.0.1`**; порты OpenClaw наружу не открывать. / Gateway and Web UI on **`127.0.0.1` only**; do not publish OpenClaw ports.
+- Админ UI/CLI: **SSH-туннель**. / Admin UI/CLI: **SSH tunnel**.
+- Мобильный чат: **Telegram** (outbound long polling). / Mobile chat: **Telegram** (outbound long polling).
+- Два исходящих пути (не путать): / Two outbound paths (do not confuse):
+  - LLM / OpenRouter → `HTTPS_PROXY` gateway
+  - Telegram **media** → `channels.telegram.proxy`
+- Docker sandbox `mode=all` **и memory limits** (sandbox сам по себе не спасает от OOM Chromium). / Docker sandbox `mode=all` **plus memory limits** (sandbox alone does not stop Chromium OOM).
 
 ---
 
@@ -10,30 +65,32 @@ Sanitized versions of working documentation for deploying OpenClaw on a VPS. All
 
 | Файл / File | Содержание / Contents |
 |---|---|
-| [openclaw_обзор_public.md](openclaw_обзор_public.md) | **RU** — Обзор платформы: возможности, архитектура, безопасность, системные требования, установка, мониторинг, модель оплаты |
-| [openclaw_overview_public_en.md](openclaw_overview_public_en.md) | **EN** — Platform overview: features, architecture, security, system requirements, installation, monitoring, billing model |
-| [развёртывание_решение_public.md](развёртывание_решение_public.md) | **RU** — План развёртывания: этапы (0–12), архитектурные решения, найденные проблемы и решения, отложенные задачи |
-| [deployment_plan_public_en.md](deployment_plan_public_en.md) | **EN** — Deployment plan: stages (0–12), architectural decisions, issues found and solutions, deferred tasks |
-| [incident_telegram_selfheal_2026-03-11.md](incident_telegram_selfheal_2026-03-11.md) | **EN** — Incident post-mortem: 3-hour Telegram channel freeze caused by misconfigured selfheal script; recovery procedure and final fix (WINDOW_MINUTES=20, THRESHOLD=3) |
+| [CHANGELOG.md](CHANGELOG.md) | История версий / Version history |
+| [openclaw_обзор_public.md](openclaw_обзор_public.md) | **RU** — обзор платформы, безопасность, установка, мониторинг |
+| [openclaw_overview_public_en.md](openclaw_overview_public_en.md) | **EN** — same overview |
+| [развёртывание_решение_public.md](развёртывание_решение_public.md) | **RU** — план развёртывания (этапы 0–12), находки, отложенные задачи |
+| [deployment_plan_public_en.md](deployment_plan_public_en.md) | **EN** — same deployment plan |
+| [incident_telegram_selfheal_2026-03-11.md](incident_telegram_selfheal_2026-03-11.md) | **EN** — post-mortem: selfheal → зависание Telegram |
+| [incident_telegram_media_proxy_2026-03-14.md](incident_telegram_media_proxy_2026-03-14.md) | **EN** — post-mortem: MediaFetchError; `channels.telegram.proxy` |
+| [incident_sandbox_oom_2026-04-10.md](incident_sandbox_oom_2026-04-10.md) | **EN** — post-mortem: OOM Chromium в sandbox; memory limits |
 
 ---
 
-## Как читать / How to read
+## Коротко о v1.1 / What’s new in v1.1 (short)
 
-**RU:**
-- Начните с обзора (`openclaw_обзор_public.md`) — общее понимание платформы, её возможностей и рисков безопасности.
-- Затем план развёртывания (`развёртывание_решение_public.md`) — пошаговая реализация с реальным опытом: какие проблемы возникли и как были решены.
+**RU**
+- Архитектура без Tailscale (SSH + Telegram)
+- Два новых инцидента: Telegram media proxy, sandbox OOM
+- Переписан раздел безопасности (Issue #9627 + `config set`, практические смягчения)
+- Полный список: [CHANGELOG.md](CHANGELOG.md)
 
-**EN:**
-- Start with the overview (`openclaw_overview_public_en.md`) — understand the platform, its capabilities, and security risks.
-- Then the deployment plan (`deployment_plan_public_en.md`) — step-by-step implementation with real-world experience: what problems arose and how they were resolved.
+**EN**
+- Architecture without Tailscale (SSH + Telegram)
+- Two more incidents: Telegram media proxy, sandbox OOM
+- Security section rewritten (Issue #9627 + `config set`, practical mitigations)
+- Full list: [CHANGELOG.md](CHANGELOG.md)
 
 ---
 
-## Что удалено / What was removed
-
-- Доменные имена, публичные и Tailscale IP-адреса / Domain names, public and Tailscale IP addresses
-- Названия Telegram-ботов, токены, ID пользователей / Telegram bot names, tokens, user IDs
-- Конкретный хостинг-провайдер, тарифы, рублёвые цены / Specific hosting provider, plans, and prices in rubles
-- Локальные пути с именами пользователей / Local paths with usernames
-- Операционные детали, специфичные для конкретной инсталляции / Operational details specific to a particular installation
+*Дата создания: 22 февраля 2026, 00:24*
+*Дата актуализации: 11 июля 2026, 13:06*

@@ -4,7 +4,7 @@
 
 Public, sanitized documentation from real OpenClaw operations: how to deploy the platform on a VPS without exposing the gateway, what CVE/issues matter in practice, and what failed in production (with fixes).
 
-**Текущая версия / Current version:** [v1.1](CHANGELOG.md#v11--2026-07-11) · [Changelog](CHANGELOG.md) · [GitHub Releases](https://github.com/FrigateCaptain/openclaw_vulnerabilities_and_solutions/releases)
+**Текущая версия / Current version:** [v1.2](CHANGELOG.md#v12--2026-09-04) · [Changelog](CHANGELOG.md) · [GitHub Releases](https://github.com/FrigateCaptain/openclaw_vulnerabilities_and_solutions/releases)
 
 ---
 
@@ -93,4 +93,4 @@ They belong in the repo as practical post-mortems next to the recommendations, n
 ---
 
 *Дата создания: 22 февраля 2026, 00:24*
-*Дата актуализации: 11 июля 2026, 13:06*
+*Дата актуализации: 4 сентября 2026, 01:30*

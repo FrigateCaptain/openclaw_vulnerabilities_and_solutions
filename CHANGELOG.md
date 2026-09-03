@@ -9,6 +9,14 @@ RU: Существенные изменения в этом репозитори
 
 ---
 
+## [v1.2] — 2026-09-04
+
+### Added / Добавлено
+
+- `LICENSE` — MIT, copyright FrigateCaptain 2026 / MIT, copyright FrigateCaptain 2026
+
+---
+
 ## [v1.1] — 2026-07-11
 
 ### Added / Добавлено
